@@ -1,4 +1,5 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { createSocket } from "node:dgram";
 import { mkdir, open } from "node:fs/promises";
 import path from "node:path";
 import type { BrowserWindow } from "electron";
@@ -7,6 +8,7 @@ import { nativeCommand, retroArchCommand } from "./emulators.js";
 import { ikemenCommand } from "./ikemen.js";
 import type { StateStore } from "./store.js";
 let active: ChildProcess | undefined;
+let activeRetroArch = false;
 export function hasActiveGame() {
   return Boolean(active && !active.killed);
 }
@@ -52,6 +54,7 @@ export async function launchGame(
       env: { ...process.env },
     });
     active = child;
+    activeRetroArch = game.emulator === "retroarch";
     let settled = false;
     child.once("spawn", async () => {
       settled = true;
@@ -60,6 +63,7 @@ export async function launchGame(
     });
     child.once("error", (e) => {
       active = undefined;
+      activeRetroArch = false;
       void log.close();
       window.show();
       window.setKiosk(true);
@@ -68,6 +72,7 @@ export async function launchGame(
     });
     child.once("exit", async () => {
       active = undefined;
+      activeRetroArch = false;
     onExit?.();
       await log.close();
       window.show();
@@ -78,6 +83,17 @@ export async function launchGame(
       window.webContents.send("game-exited", id);
     });
   });
+}
+export function commandActive(command: "SAVE_STATE" | "LOAD_STATE" | "RESET") {
+  if (!active || !activeRetroArch) return false;
+  const socket = createSocket("udp4");
+  const cleanup = setTimeout(() => socket.close(), 500);
+  cleanup.unref();
+  socket.send(Buffer.from(command), 55355, "127.0.0.1", () => {
+    clearTimeout(cleanup);
+    socket.close();
+  });
+  return true;
 }
 function signalTree(child: ChildProcess, signal: NodeJS.Signals) {
   if (!child.pid) return;

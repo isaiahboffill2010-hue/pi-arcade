@@ -174,6 +174,7 @@ function inputLines(game: Game, settings: Settings, phoneIndexes:(number|undefin
     const index=phoneIndexes[player-1];if(index===undefined)continue;
     const product=(0x5041+player).toString(16).padStart(4,"0");
     lines.push(`input_player${player}_joypad_index = "${index}"`,`input_device_reservation_type_p${player} = "2"`,`input_device_reserved_device_p${player} = "1209:${product} Pi Arcade Phone P${player}"`,`input_libretro_device_p${player} = "1"`,`input_player${player}_up_axis = "-1"`,`input_player${player}_down_axis = "+1"`,`input_player${player}_left_axis = "-0"`,`input_player${player}_right_axis = "+0"`,`input_player${player}_a_btn = "1"`,`input_player${player}_b_btn = "0"`,`input_player${player}_x_btn = "3"`,`input_player${player}_y_btn = "2"`,`input_player${player}_l_btn = "4"`,`input_player${player}_r_btn = "5"`,`input_player${player}_select_btn = "6"`,`input_player${player}_start_btn = "7"`);
+    if(game.platform==="Nintendo 64")lines.push(`input_player${player}_analog_dpad_mode = "1"`);
   }
   return lines;
 }
@@ -204,7 +205,7 @@ export async function retroArchCommand(
         : settings.audioDriver;
   const platformLines =
     game.platform === "Nintendo 64"
-      ? ['input_player1_analog_dpad_mode = "1"']
+      ? ['input_player1_analog_dpad_mode = "1"','core_info_savestate_bypass = "true"']
       : game.platform === "Nintendo DS"
         ? ['melonds_touch_mode = "Joystick"']
         : [];
@@ -217,6 +218,9 @@ export async function retroArchCommand(
     `video_scale_integer = "${settings.integerScale}"`,
     `savestate_auto_save = "${autosave}"`,
     `savestate_auto_load = "${autosave}"`,
+    `network_cmd_enable = "true"`,
+    `network_cmd_port = "55355"`,
+    `savestate_slot = "0"`,
     `input_menu_toggle_gamepad_combo = "0"`,
     `quit_press_twice = "false"`,
     ...platformLines,

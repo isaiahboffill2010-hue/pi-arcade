@@ -8,6 +8,7 @@ import { diagnostics } from "./services/diagnostics.js";
 import {
   hasActiveGame,
   launchGame,
+  commandActive,
   pauseActive,
   resumeActive,
   stopActive,
@@ -45,10 +46,12 @@ let mainWindow: electron.BrowserWindow,
   exitOverlay: electron.BrowserWindow | undefined;
 let store: StateStore;
 let controllerConfig: ControllerConfig | undefined;
+const overlayChoices = ["resume", "save", "load", "restart", "exit"] as const;
+type OverlayChoice = (typeof overlayChoices)[number];
 let exitTimer: NodeJS.Timeout | undefined,
   overlayOpen = false,
   overlayArmed = false,
-  overlayChoice: "exit" | "cancel" = "cancel",
+  overlayChoice: OverlayChoice = "resume",
   previousAxis = 0,
   previousButtons: boolean[] = [],
   exitComboReady = false,
@@ -68,20 +71,29 @@ function paintOverlay() {
     `document.body.dataset.choice=${JSON.stringify(overlayChoice)}`,
   );
 }
-function closeOverlay(exit: boolean) {
+function closeOverlay(action: OverlayChoice = "resume") {
   if (!overlayOpen) return;
   overlayOpen = false;
   overlayArmed = false;
   if (exitOverlay && !exitOverlay.isDestroyed()) exitOverlay.hide();
   resumeActive();
-  if (exit) stopActive();
+  if (action === "exit") stopActive();
+  else if (action !== "resume") {
+    const command = action === "save" ? "SAVE_STATE" : action === "load" ? "LOAD_STATE" : "RESET";
+    setTimeout(() => commandActive(command), 80).unref();
+  }
+}
+function moveOverlay(delta: number) {
+  const current = overlayChoices.indexOf(overlayChoice);
+  overlayChoice = overlayChoices[(current + delta + overlayChoices.length) % overlayChoices.length];
+  paintOverlay();
 }
 function resetExitState() {
   if (exitTimer) clearTimeout(exitTimer);
   exitTimer = undefined;
   overlayOpen = false;
   overlayArmed = false;
-  overlayChoice = "cancel";
+  overlayChoice = "resume";
   exitComboReady = false;
   gameWasActive = false;
   previousAxis = 0;
@@ -92,7 +104,7 @@ function openOverlay() {
   if (overlayOpen || !hasActiveGame()) return;
   overlayOpen = true;
   overlayArmed = false;
-  overlayChoice = "cancel";
+  overlayChoice = "resume";
   pauseActive();
   if (!exitOverlay || exitOverlay.isDestroyed()) {
     exitOverlay = new BrowserWindow({
@@ -144,7 +156,7 @@ function watchUniversalExit(
   if (!active) {
     if (exitTimer) clearTimeout(exitTimer);
     exitTimer = undefined;
-    if (overlayOpen) closeOverlay(false);
+    if (overlayOpen) closeOverlay();
     exitComboReady = false;
     gameWasActive = false;
     previousButtons = [...state.buttons];
@@ -174,24 +186,23 @@ function watchUniversalExit(
     if (!overlayArmed) {
       if (!startHeld && !selectHeld) overlayArmed = true;
     } else {
-      const axis = state.axes[0] ?? 0;
+      const axis = state.axes[1] ?? 0;
       if (Math.abs(axis) > 0.7 && Math.abs(previousAxis) <= 0.35) {
-        overlayChoice = axis < 0 ? "exit" : "cancel";
-        paintOverlay();
+        moveOverlay(axis < 0 ? -1 : 1);
       }
       const confirm = buttonIndex("B1"),
         back = buttonIndex("B2");
       if (confirm >= 0 && state.buttons[confirm] && !previousButtons[confirm])
-        closeOverlay(overlayChoice === "exit");
+        closeOverlay(overlayChoice);
       else if (back >= 0 && state.buttons[back] && !previousButtons[back])
-        closeOverlay(false);
+        closeOverlay();
     }
   }
-  previousAxis = state.axes[0] ?? 0;
+  previousAxis = state.axes[1] ?? 0;
   previousButtons = [...state.buttons];
 }
 function overlayMarkup() {
-  return `<!doctype html><meta charset="utf-8"><style>*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;font-family:Inter,Arial,sans-serif;color:#fff;cursor:none}body{display:grid;place-items:center;background:#02030bd9;backdrop-filter:blur(12px)}main{width:min(900px,86vw);padding:58px;border:1px solid #3d4779;border-radius:34px;background:linear-gradient(145deg,#151a35f5,#090b19f5);box-shadow:0 40px 120px #000,0 0 70px #734dff44}h1{font-size:72px;letter-spacing:-3px;margin:0 0 12px}p{color:#aeb8d9;font-size:20px}.options{display:grid;grid-template-columns:1fr 1fr;gap:22px;margin:42px 0}.option{padding:30px;border:2px solid #343b65;border-radius:22px;background:#0c1022}.option b{display:block;font-size:28px}.option span{display:block;color:#9ca6c7;margin-top:8px}body[data-choice="exit"] .exit,body[data-choice="cancel"] .cancel{border-color:#fff;outline:6px solid #25d9ff77;background:linear-gradient(135deg,#ff365f,#8a2d55);box-shadow:0 0 36px #25d9ff77}.hint{font-size:16px;color:#ffd25a;letter-spacing:1px}</style><main><div class="hint">CABINET SYSTEM</div><h1>Exit Game?</h1><p>Your game is paused while this menu is open.</p><div class="options"><div class="option exit"><b>Exit Game</b><span>Return to Pi Arcade</span></div><div class="option cancel"><b>Cancel</b><span>Continue playing</span></div></div><div class="hint">JOYSTICK ← → SELECT · K1 CONFIRM · K2 CANCEL</div></main><script>document.body.dataset.choice='cancel'</script>`;
+  return `<!doctype html><meta charset="utf-8"><style>*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;font-family:Inter,Arial,sans-serif;color:#fff;cursor:none}body{display:grid;place-items:center;background:#02030bd9;backdrop-filter:blur(12px)}main{width:min(1050px,90vw);padding:38px 48px;border:1px solid #3d4779;border-radius:30px;background:linear-gradient(145deg,#151a35f5,#090b19f5);box-shadow:0 40px 120px #000,0 0 70px #734dff44}h1{font-size:54px;letter-spacing:-2px;margin:0 0 5px}p{color:#aeb8d9;font-size:18px;margin:0}.options{display:grid;grid-template-columns:repeat(5,1fr);gap:14px;margin:30px 0}.option{padding:23px 14px;border:2px solid #343b65;border-radius:18px;background:#0c1022;min-height:132px}.option b{display:block;font-size:22px}.option span{display:block;color:#9ca6c7;margin-top:8px;font-size:14px}body[data-choice="resume"] .resume,body[data-choice="save"] .save,body[data-choice="load"] .load,body[data-choice="restart"] .restart,body[data-choice="exit"] .exit{border-color:#fff;outline:5px solid #25d9ff77;background:linear-gradient(135deg,#ff365f,#8a2d55);box-shadow:0 0 30px #25d9ff77}.hint{font-size:15px;color:#ffd25a;letter-spacing:1px}</style><main><div class="hint">PLAYDOX GAME MENU</div><h1>Game Options</h1><p>The game is paused. Native in-game saves and manual state slot 0 are stored separately.</p><div class="options"><div class="option resume"><b>Resume Game</b><span>Continue playing</span></div><div class="option save"><b>Save State</b><span>Save this exact moment</span></div><div class="option load"><b>Load State</b><span>Restore manual state</span></div><div class="option restart"><b>Restart Game</b><span>Reset from the title screen</span></div><div class="option exit"><b>Exit Game</b><span>Flush saves and return Home</span></div></div><div class="hint">JOYSTICK ↑ ↓ SELECT · K1 CONFIRM · K2 RESUME</div></main><script>document.body.dataset.choice='resume'</script>`;
 }
 function createWindow() {
   const dev = process.env.VITE_DEV_SERVER_URL;
@@ -229,7 +240,18 @@ app.whenReady().then(async () => {
   const offlineSetup=setTimeout(()=>{void networkManager.snapshot().then(async state=>{if(!state.connected){const next=await networkManager.startHotspot();await phoneServer.refreshAddress();if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send("network:changed",next)}}).catch(()=>{})},45000);offlineSetup.unref();
   phoneServer.onInput((event) => {
     virtualPads.send(event.slot, event.control, event.pressed);
-    if(event.slot===1){if(event.pressed)captainHeld.add(event.control);else captainHeld.delete(event.control);const exitHeld=captainHeld.has("start")&&captainHeld.has("select");if(exitHeld&&hasActiveGame()&&!captainExitTimer){captainExitTimer=setTimeout(()=>{captainExitTimer=undefined;if(captainHeld.has("start")&&captainHeld.has("select"))stopActive()},3000);captainExitTimer.unref()}else if(!exitHeld&&captainExitTimer){clearTimeout(captainExitTimer);captainExitTimer=undefined}}
+    if(event.slot===1){
+      if(event.pressed)captainHeld.add(event.control);else captainHeld.delete(event.control);
+      if(overlayOpen&&event.pressed){
+        if(event.control==="up"||event.control==="left")moveOverlay(-1);
+        else if(event.control==="down"||event.control==="right")moveOverlay(1);
+        else if(event.control==="a")closeOverlay(overlayChoice);
+        else if(event.control==="b")closeOverlay();
+      }
+      const exitHeld=captainHeld.has("start")&&captainHeld.has("select");
+      if(exitHeld&&hasActiveGame()&&!overlayOpen&&!captainExitTimer){captainExitTimer=setTimeout(()=>{captainExitTimer=undefined;if(captainHeld.has("start")&&captainHeld.has("select"))openOverlay()},3000);captainExitTimer.unref()}
+      else if((!exitHeld||overlayOpen)&&captainExitTimer){clearTimeout(captainExitTimer);captainExitTimer=undefined}
+    }
     if (event.slot === 1 && mainWindow && !mainWindow.isDestroyed())
       mainWindow.webContents.send("phone:input", event);
   });
